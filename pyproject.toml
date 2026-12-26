@@ -1,0 +1,9 @@
+[project]
+name = "aice-live-logger"
+version = "0.1.0"
+description = "救乃あいす 配信中の同時接続数ロガー（公開データのみ）"
+requires-python = ">=3.12"
+dependencies = [
+    "requests",
+    "python-dotenv",
+]
