@@ -1,4 +1,6 @@
-# 15分ごとに配信枠を確認し、配信中か30分以内に始まる枠があれば終わるまで同接を記録してコミットする
+# 配信枠を確認し、配信中か11時間以内に始まる枠があれば、始まるまで待つ。
+# 終わるまで同接・チャットの量・登録者数を記録して、コミットする
+# GitHub の定期実行は数時間おきにしか動かないことがあるので、早めに待ち始める
 # Secrets: YT_API_KEY
 name: live-logger
 on:
@@ -7,6 +9,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write      # 時間切れのとき、続きの実行を自分で始めるため
 concurrency:
   group: live-logger        # 記録中は次の確認を待たせる（同じ配信を二重に記録しない）
   cancel-in-progress: false
@@ -18,8 +21,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
-      - name: 配信を見張って記録
-        run: uv run python watch_live.py --only-if-within 30 --interval 60 --max-hours 5.5
+      - name: 配信を待って記録
+        id: watch
+        run: |
+          uv run python record.py --only-if-within 660 --interval 60 --max-hours 5.5
+          echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
       - name: コミット
@@ -32,3 +38,9 @@ jobs:
           git commit -m "live: $(date -u +%FT%H%MZ)"
           git pull --rebase
           git push
+      - name: 時間切れなら続きを始める
+        if: ${{ steps.watch.outputs.seconds > 18000 }}
+        run: gh workflow run live.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

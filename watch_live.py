@@ -86,7 +86,8 @@ def soon_or_live(ids: list[str], minutes: int) -> list[str]:
             out.append(it["id"])
         elif status == "upcoming" and sched:
             t = dt.datetime.fromisoformat(sched.replace("Z", "+00:00"))
-            if t - now <= dt.timedelta(minutes=minutes):  # 予定時刻を過ぎて始まっていない枠も含む
+            # 予定時刻を過ぎて始まっていない枠も含む。ただし3時間を過ぎたら中止とみなす（いつまでも待たないため）
+            if dt.timedelta(hours=-3) <= t - now <= dt.timedelta(minutes=minutes):
                 out.append(it["id"])
     return out
 
@@ -146,19 +147,28 @@ def main():
             return
     last_search = time.time()
     seen_live = set()
+    fails = 0
     print(f"見張り開始：{len(targets)} 枠  {targets}  （Ctrl+C で止める）")
 
     try:
         while time.time() < deadline:
-            if not args.video and (not targets or time.time() - last_search > 600):  # 枠がなければ毎回、あれば10分ごとに探し直す
-                targets = sorted(set(targets) | set(find_targets(channel)))
-                last_search = time.time()
-            if not targets:
-                print(f"{dt.datetime.now(JST):%H:%M:%S} 配信予定の枠がありません。待機中…")
+            try:
+                if not args.video and (not targets or time.time() - last_search > 600):  # 枠がなければ毎回、あれば10分ごとに探し直す
+                    targets = sorted(set(targets) | set(find_targets(channel)))
+                    last_search = time.time()
+                if not targets:
+                    print(f"{dt.datetime.now(JST):%H:%M:%S} 配信予定の枠がありません。待機中…")
+                    time.sleep(args.interval)
+                    continue
+                rows = check(targets)
+                fails = 0
+            except (RuntimeError, ValueError, KeyError) as e:  # 一時的な失敗では止めず、次の回にもう一度試す
+                fails += 1
+                print(f"{dt.datetime.now(JST):%H:%M:%S} 取得に失敗（{fails}回続けて）: {e}")
+                if fails >= 60:
+                    sys.exit("失敗が続いたので止めます")
                 time.sleep(args.interval)
                 continue
-
-            rows = check(targets)
             append(rows, out)
             for r in rows:
                 if r["status"] == "live":
